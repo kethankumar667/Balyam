@@ -452,6 +452,15 @@ export default {
         "bhalyam-parchment": "radial-gradient(rgba(166, 124, 82, 0.10) 1px, transparent 1px), radial-gradient(rgba(255, 224, 178, 0.06) 1px, transparent 1px), linear-gradient(135deg, #FCF4DA 0%, #F2DFA8 100%)",
         // Rummy nostalgia accents — see `colors.nostalgia` above.
         "nostalgia-lamp": "radial-gradient(ellipse 70% 50% at 50% -10%, rgba(255,179,71,0.35) 0%, rgba(255,179,71,0.08) 45%, transparent 75%)",
+        // Tailwind v4's spelling of v3's `bg-gradient-to-*` (see the note on `dropShadow` below).
+        "linear-to-t":  "linear-gradient(to top, var(--tw-gradient-stops))",
+        "linear-to-tr": "linear-gradient(to top right, var(--tw-gradient-stops))",
+        "linear-to-r":  "linear-gradient(to right, var(--tw-gradient-stops))",
+        "linear-to-br": "linear-gradient(to bottom right, var(--tw-gradient-stops))",
+        "linear-to-b":  "linear-gradient(to bottom, var(--tw-gradient-stops))",
+        "linear-to-bl": "linear-gradient(to bottom left, var(--tw-gradient-stops))",
+        "linear-to-l":  "linear-gradient(to left, var(--tw-gradient-stops))",
+        "linear-to-tl": "linear-gradient(to top left, var(--tw-gradient-stops))",
       },
       spacing: {
         18: "4.5rem",
@@ -522,6 +531,31 @@ export default {
         // `backdrop-blur-2xs` — 1 use (`pages/AboutPage.tsx:14`, the paper tape
         // strip over the illustration). Dead for the same reason as `xs`.
         "2xs": "1px",
+      },
+
+      /**
+       * More Tailwind v4 names the product already writes and v3 never generates,
+       * each of which compiled to nothing (found by grepping `src/` on 2026-11-30):
+       *
+       * - `drop-shadow-xs` — 6 uses (dots-and-boxes scores, Hand Cricket ball chips,
+       *   the prize-pot coin). v3's drop-shadow scale starts at `sm`. Value is v4's.
+       * - `ring-3` — 3 uses (the active seat in `ParticipantRow`, the picked avatar
+       *   in `SignUpPage`), so a selected thing had no selection ring at all.
+       * - `bg-linear-to-{t,tr,r,br,b,bl,l,tl}` — about 40 uses on `GameStatisticsPage`,
+       *   whose gold-framed cards and gradient badges rendered as transparent frames.
+       *   v3 spells the same utility `bg-gradient-to-*`; the `from-` / `via-` / `to-`
+       *   stops work unchanged because they feed the same `--tw-gradient-stops`.
+       *
+       * Declaring them is the fix, as with `shadow-xs` above. Deliberately NOT declared:
+       * `bg-radial` (GameTile's art overlay) and `w-68` / `w-76` (the sidebar and the
+       * mobile drawer), because turning those on would change layouts and tile looks
+       * that were tuned while they were dead.
+       */
+      dropShadow: {
+        xs: "0 1px 1px rgb(0 0 0 / 0.05)",
+      },
+      ringWidth: {
+        3: "3px",
       },
 
       /**
