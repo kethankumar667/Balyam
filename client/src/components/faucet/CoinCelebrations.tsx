@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useReducedMotion } from "framer-motion";
-import { GoldCoin, spread } from "./CoinRain";
+import { FlippingCoin, GoldCoin, spread } from "./CoinRain";
 import { isLowEndDevice, scaledCount } from "../../lib/deviceTier";
 import { lighten, useFramePressure } from "../../hooks/useFramePressure";
 
@@ -134,7 +134,6 @@ export function CoinFountain({ onDone, zIndex = 80 }: { onDone?: () => void; zIn
           85% { transform: translate3d(calc(var(--fx) * 0.85vw), calc(var(--fp) * -1vh + (var(--fp) + 14) * 0.549vh), 0); opacity: 1; }
           100% { transform: translate3d(calc(var(--fx) * 1vw), 14vh, 0); opacity: 0; }
         }
-        @keyframes fountain-flip { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.14); } }
         @keyframes ember-rise {
           0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
           10% { opacity: 1; }
@@ -179,9 +178,7 @@ export function CoinFountain({ onDone, zIndex = 80 }: { onDone?: () => void; zIn
           {lite ? (
             <GoldCoin size={s.size} />
           ) : (
-            <span className="block" style={{ animation: `fountain-flip ${s.flip}s ease-in-out ${s.delay}s infinite` }}>
-              <GoldCoin size={s.size} />
-            </span>
+            <FlippingCoin size={s.size} duration={s.flip} delay={s.delay} />
           )}
         </span>
       ))}
@@ -245,7 +242,6 @@ export function JoyBurst({ onDone, zIndex = 80 }: { onDone?: () => void; zIndex?
           85% { opacity: 1; }
           100% { transform: translate3d(calc(var(--jx) * 1.1vmin + var(--js) * 1vmin), calc(var(--jy) * 1vmin + 34vh), 0) scale(0.85) rotate(calc(var(--jr) * 1.6)); opacity: 0; }
         }
-        @keyframes joy-flip { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.2); } }
       `}</style>
       {lighten(pieces, pressured).map((p, i) => (
         <span
@@ -267,9 +263,7 @@ export function JoyBurst({ onDone, zIndex = 80 }: { onDone?: () => void; zIndex?
             lite ? (
               <GoldCoin size={p.size} />
             ) : (
-              <span className="block" style={{ animation: `joy-flip ${0.7 + spread(i, 39) * 0.5}s ease-in-out ${p.delay}s infinite` }}>
-                <GoldCoin size={p.size} />
-              </span>
+              <FlippingCoin size={p.size} duration={0.7 + spread(i, 39) * 0.5} delay={p.delay} />
             )
           ) : (
             <Heart size={p.size} color={p.color} />

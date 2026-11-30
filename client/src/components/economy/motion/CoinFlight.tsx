@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { AshthaKonaCoinIcon } from "../CoinAmount";
+import { GoldCoin } from "../../faucet/CoinRain";
 import type { CoinFlightParticle, Point2D } from "./types";
 
 export interface CoinFlightProps {
@@ -109,14 +110,13 @@ export const CoinFlight: React.FC<CoinFlightProps> = ({
                 onComplete();
               }
             }}
-            className="absolute top-0 left-0 -ml-3 -mt-3 flex items-center justify-center drop-shadow-[0_4px_10px_rgba(245,158,11,0.5)]"
+            className="absolute top-0 left-0 -ml-3.5 -mt-3.5 flex items-center justify-center drop-shadow-[0_4px_10px_rgba(245,158,11,0.5)]"
             style={{
               willChange: "transform, opacity",
             }}
           >
-            <div className="w-6 h-6 rounded-full bg-radial from-yellow-300 via-amber-400 to-amber-600 border border-yellow-100/70 p-0.5 shadow-xs flex items-center justify-center">
-              <AshthaKonaCoinIcon size={14} className="text-amber-950" />
-            </div>
+            {/* The drawn coin, not a CSS disc: `bg-radial` is a Tailwind v4 class this project's v3 never generates, which left the disc unfilled and the coin looking like a thin ring. */}
+            <GoldCoin size={28} />
           </motion.div>
         );
       })}

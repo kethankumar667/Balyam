@@ -1297,6 +1297,23 @@ body, #root, .bhalyam-paper {
 }
 
 /* Movable Ludo token: gentle bobbing to invite clicking */
+/* A turning coin (FlippingCoin): the face narrows to a sliver while the milled gold edge swells from behind it, so the
+   half-turn shows the coin's thickness instead of a hairline. Transform only; callers skip it under reduced motion. */
+@keyframes coin-face-flip {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.1); }
+}
+@keyframes coin-edge-flip {
+  0%, 100% { transform: scaleX(0); }
+  50% { transform: scaleX(1); }
+}
+.coin-edge {
+  background:
+    repeating-linear-gradient(0deg, rgba(94, 51, 3, 0.5) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, #6b3a03, #e8b13a 30%, #fff1a8 50%, #e8b13a 70%, #6b3a03);
+  box-shadow: 0 0 0 0.5px #5e3303;
+}
+
 @keyframes ludo-bob {
   0%, 100% { transform: translate(-50%, -65%) translateY(0px) scale(1); }
   50%      { transform: translate(-50%, -65%) translateY(-6px) scale(1.06); }
