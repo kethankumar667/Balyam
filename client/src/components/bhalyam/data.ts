@@ -439,7 +439,7 @@ export const BHALYAM_GAMES: readonly BhalyamGameCard[] = [
   },
   {
     slug: "snake",
-    tags: ["retro", "solo", "multiplayer"],
+    tags: ["retro", "solo"],
     theme: "Retro Snake 🐍",
     badge: "🐍 Retro Snake",
     nostalgiaQuote: "2 for up, 8 for down, 4 for left, 6 for right!",

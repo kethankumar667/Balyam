@@ -8,6 +8,7 @@ import {
 } from "../data";
 import { CATEGORY_ICON } from "../categoryIcons";
 import { countIn, filterGames, gamesWithTag } from "../CategoryFilter";
+import { CLIENT_GAME_ROUTES } from "../../../lib/gameLaunch";
 
 /**
  * Game filters.
@@ -75,13 +76,15 @@ describe("player-count tags partition the catalogue", () => {
     }
   });
 
-  it("lets a game be both, because some genuinely are", () => {
-    // Snake and Block Blast seat 1 to 4. Forcing them into one bucket
-    // would hide them from a filter players would expect them in.
-    const both = BHALYAM_GAMES.filter(
-      (g) => g.tags.includes("solo") && g.tags.includes("multiplayer"),
-    );
-    expect(both.length).toBeGreaterThan(0);
+  it("keeps browser-only games out of the Multiplayer filter", () => {
+    // A game that opens its own page and never makes a room cannot be played
+    // with anyone, whatever its engine could seat. Retro Snake sat here because
+    // its server engine takes 1 to 4 players, yet its tile says "1 Player" and
+    // opens /snake, so the filter promised something the tile could not give.
+    const browserOnly = BHALYAM_GAMES.filter(
+      (g) => g.slug in CLIENT_GAME_ROUTES && g.tags.includes("multiplayer"),
+    ).map((g) => g.slug);
+    expect(browserOnly).toEqual([]);
   });
 
   it("adds up to the whole catalogue across solo and multiplayer", () => {

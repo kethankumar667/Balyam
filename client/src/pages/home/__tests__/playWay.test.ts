@@ -74,10 +74,10 @@ describe("gameFitsWay", () => {
     expect(gameFitsWay(bySlug("tictactoe"), "solo")).toBe(false);
   });
 
-  it("lists a game under both ways when it seats one to four", () => {
+  it("keeps Retro Snake solo-only: its tile is one player and opens a page, not a room", () => {
     const snake = bySlug("snake");
-    expect(gameFitsWay(snake, "friends")).toBe(true);
     expect(gameFitsWay(snake, "solo")).toBe(true);
+    expect(gameFitsWay(snake, "friends")).toBe(false);
   });
 
   it("makes the two ways differ, so choosing one actually narrows the list", () => {
