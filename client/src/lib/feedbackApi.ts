@@ -1,12 +1,17 @@
-import { apiFetch } from "./playerIdentity";
+import { apiFetch, peekPlayerCredential } from "./playerIdentity";
 import { operationalFetch } from "./operationalApi";
+import { getApiBaseUrl } from "./socket";
 
 /**
  * Typed client for `POST /api/support/feedback` — the general "Leave us
- * Feedback" form. Built on `apiFetch` like `reviewsApi.ts`, even though the
- * server doesn't require an identity for this route: `apiFetch` degrades
- * gracefully when no credential is available yet, and a signed-in/guest
- * caller still gets attributed via `req.player` for free.
+ * Feedback" form, which the contact page also files into. The server doesn't
+ * require an identity for this route, so a caller who already has one is
+ * attributed through `apiFetch` (`req.player`), and a caller who has none sends
+ * the request bare.
+ *
+ * It must NOT go through `apiFetch` for the second kind of caller: `apiFetch`
+ * creates a guest — a database row and welcome coins — for any write from
+ * someone with no identity, and asking for help is not a reason to make one.
  */
 
 export type FeedbackCategory = "bug" | "suggestion" | "other";
@@ -29,10 +34,15 @@ export interface SubmitFeedbackInput {
 
 /** POST /api/support/feedback. */
 export async function submitFeedback(input: SubmitFeedbackInput): Promise<{ id: string }> {
-  const res = await apiFetch("/api/support/feedback", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  const path = "/api/support/feedback";
+  const body = JSON.stringify(input);
+  const res = peekPlayerCredential()
+    ? await apiFetch(path, { method: "POST", body })
+    : await fetch(`${getApiBaseUrl()}${path}`, {
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
   if (!res.ok) {
     let message = `Request failed with status ${res.status}`;
     try {

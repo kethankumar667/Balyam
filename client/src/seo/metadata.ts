@@ -174,7 +174,7 @@ const RAW_PUBLIC_ROUTES_METADATA: Record<string, RouteMetadata> = {
     canonical: `${BASE_URL}/contact`,
     ogTitle: "Contact Us | Helpdesk & Feedback — BHALYAM",
     ogDescription:
-      "Get in touch with the creators of Bhalyam. We respond within 24 hours to help with your inquiries.",
+      "Get in touch with the creators of Bhalyam. Report a problem, ask about your account or share an idea, and we will reply by email.",
     ogImage: DEFAULT_OG_IMAGE,
     ogType: "website",
     twitterCard: "summary_large_image",

@@ -1,19 +1,15 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   Gamepad2,
   Home,
   Wrench,
   User,
-  Trophy,
   Shield,
   Lightbulb,
   MoreHorizontal,
   Check,
   Info,
-  Calendar,
-  UploadCloud,
-  X,
   Lock,
   Clock,
   HelpCircle,
@@ -21,7 +17,6 @@ import {
   ChevronDown,
   CheckCircle2,
   Copy,
-  MessageSquare,
   Headphones,
   CheckCheck,
   Star,
@@ -29,15 +24,14 @@ import {
 import AppLayout from "../components/layout/AppLayout";
 import { useAuthStore } from "../store/authStore";
 import { HapticsManager } from "../services/HapticsManager";
-
-type HelpCategory =
-  | "gameplay"
-  | "lounges"
-  | "technical"
-  | "account"
-  | "safety"
-  | "feedback"
-  | "other";
+import { BHALYAM_GAMES, isLocked } from "../components/bhalyam/data";
+import { FeedbackClientError, submitFeedback } from "../lib/feedbackApi";
+import {
+  buildContactMessage,
+  feedbackCategoryFor,
+  referenceFromId,
+  type HelpCategory,
+} from "../lib/contactMessage";
 
 interface CategoryCardMeta {
   id: HelpCategory;
@@ -110,23 +104,34 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
   },
 ];
 
-const GAMES_OPTIONS = [
-  { value: "handcricket", label: "🏏 Hand Cricket" },
-  { value: "ludo", label: "🎲 Ludo" },
-  { value: "snl", label: "🐍 Snakes & Ladders" },
-  { value: "rummy", label: "🃏 Indian Rummy" },
-  { value: "uno", label: "🎴 Color Cards" },
-  { value: "rps", label: "✂️ Rock Paper Scissors" },
-  { value: "wordbuilding", label: "🔤 Word Building" },
-  { value: "dotsboxes", label: "📦 Dots & Boxes" },
-  { value: "stargame", label: "⭐ Star Game" },
-  { value: "bingo", label: "🎯 Bingo" },
-  { value: "chess", label: "♟️ Chess" },
-  { value: "snake", label: "🕹️ Classic Snake" },
-  { value: "spacewar", label: "🚀 Space War" },
-  { value: "nokiacricket", label: "📱 Pocket Cricket" },
-  { value: "general", label: "🌐 General / Lounge Platform" },
-];
+/**
+ * Read from the catalogue, so a new game appears here by itself and a removed one cannot linger. The value is the
+ * display name because that is what goes into the message the team reads; the empty value means "not about a game".
+ */
+const GAMES_OPTIONS = BHALYAM_GAMES.filter((game) => !isLocked(game)).map((game) => ({
+  value: game.title,
+  label: game.title,
+}));
+
+/** The browser's `datetime-local` value for "right now", used as the latest time a problem can have happened. */
+function nowForDateTimeInput(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+const EMAIL_SHAPE = /^\S+@\S+\.\S+$/;
+const COPIED_FLASH_MS = 2000;
+
+/** Turn whatever went wrong into a sentence for the player. The typed text is kept, so say so. */
+function describeSendFailure(err: unknown): string {
+  if (err instanceof FeedbackClientError) {
+    if (err.status === 429) return "Too many messages have come from your network just now. Please try again in a little while.";
+    if (err.status >= 400 && err.status < 500) return err.message;
+    return "Our server couldn't take your message right now. What you wrote is still here, so please try again in a moment.";
+  }
+  return "We couldn't reach the server. Check your connection and try again. What you wrote is still here.";
+}
 
 const ISSUE_TYPES_BY_CATEGORY: Record<HelpCategory, string[]> = {
   gameplay: [
@@ -186,32 +191,36 @@ const ISSUE_TYPES_BY_CATEGORY: Record<HelpCategory, string[]> = {
 export default function ContactUsPage() {
   const userEmail = useAuthStore((s) => s.email) || "";
 
+  // Nothing is pre-filled except the account email, which is the player's own and can be changed.
   const [category, setCategory] = useState<HelpCategory>("gameplay");
-  const [selectedGame, setSelectedGame] = useState("handcricket");
-  const [issueType, setIssueType] = useState("Incorrect result");
-  const [summary, setSummary] = useState("Score was incorrect at the end of the match");
-  const [description, setDescription] = useState(
-    "We played a 5 over match. My last ball was counted as 4 runs, but the final result showed 3 runs. Attaching a screenshot."
-  );
-  const [roomCode, setRoomCode] = useState("ROOM-7X29");
-  const [matchId, setMatchId] = useState("HC-8F42K");
-  const [dateTime, setDateTime] = useState("Aug 22, 2026 • 10:30 PM");
-  const [email, setEmail] = useState(userEmail || "kethan@example.com");
-  const [attachedFiles, setAttachedFiles] = useState<string[]>([
-    "/bhalyam-logo.png",
-  ]);
+  const [selectedGame, setSelectedGame] = useState("");
+  const [issueType, setIssueType] = useState("");
+  const [summary, setSummary] = useState("");
+  const [description, setDescription] = useState("");
+  const [roomCode, setRoomCode] = useState("");
+  const [matchId, setMatchId] = useState("");
+  const [occurredAt, setOccurredAt] = useState("");
+  const [email, setEmail] = useState(userEmail);
   const [submittedTicket, setSubmittedTicket] = useState<string | null>(null);
+  const [submittedEmail, setSubmittedEmail] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedTicket, setCopiedTicket] = useState(false);
   const categoryRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
 
   const handleCategoryChange = (newCat: HelpCategory) => {
     HapticsManager.getInstance().subtle();
     setCategory(newCat);
-    const defaults = ISSUE_TYPES_BY_CATEGORY[newCat];
-    if (defaults && defaults.length > 0) {
-      setIssueType(defaults[0]);
-    }
+    // The issue list belongs to the topic, so a choice made under the old topic no longer applies.
+    setIssueType("");
   };
 
   const handleCategoryKeyDown = (e: React.KeyboardEvent, index: number) => {
@@ -237,39 +246,82 @@ export default function ContactUsPage() {
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      HapticsManager.getInstance().subtle();
-      const file = e.target.files[0];
-      const url = URL.createObjectURL(file);
-      setAttachedFiles((prev) => [...prev, url]);
+  /** What is wrong with the form, as the sentence to show and the field to put the cursor in; null when it can be sent. */
+  const findProblem = (): { message: string; fieldId: string } | null => {
+    if (!issueType) return { message: "Please choose what went wrong.", fieldId: "contact-issue-type" };
+    if (!summary.trim()) return { message: "Please add a short summary.", fieldId: "contact-summary" };
+    if (!description.trim()) return { message: "Please describe the issue in a few words.", fieldId: "contact-description" };
+    if (!EMAIL_SHAPE.test(email.trim())) {
+      return { message: "Please enter an email address we can reply to.", fieldId: "contact-email" };
+    }
+    return null;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+
+    const problem = findProblem();
+    if (problem) {
+      setSendError(problem.message);
+      document.getElementById(problem.fieldId)?.focus();
+      return;
+    }
+
+    HapticsManager.getInstance().subtle();
+    setSendError(null);
+    setIsSubmitting(true);
+    try {
+      const sentTo = email.trim();
+      const { id } = await submitFeedback({
+        category: feedbackCategoryFor(category),
+        message: buildContactMessage({
+          categoryTitle: CATEGORY_CARDS.find((card) => card.id === category)?.title ?? category,
+          game: selectedGame,
+          issueType,
+          summary,
+          description,
+          roomCode,
+          matchId,
+          occurredAt,
+        }),
+        email: sentTo,
+      });
+      setSubmittedEmail(sentTo);
+      setSubmittedTicket(referenceFromId(id));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      // The form is left exactly as it was, so a failed send costs the player nothing they typed.
+      setSendError(describeSendFailure(err));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleRemoveFile = (index: number) => {
-    HapticsManager.getInstance().subtle();
-    setAttachedFiles((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    HapticsManager.getInstance().subtle();
-    setIsSubmitting(true);
-
-    setTimeout(() => {
-      const randomNum = Math.floor(100000 + Math.random() * 900000);
-      setSubmittedTicket(`BHY-${randomNum}`);
-      setIsSubmitting(false);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }, 600);
-  };
-
-  const handleCopyTicket = () => {
+  const handleCopyTicket = async () => {
     if (!submittedTicket) return;
     HapticsManager.getInstance().subtle();
-    navigator.clipboard.writeText(submittedTicket);
+    try {
+      await navigator.clipboard.writeText(submittedTicket);
+    } catch {
+      return; // Clipboard blocked: the code is on screen to read out or type.
+    }
     setCopiedTicket(true);
-    setTimeout(() => setCopiedTicket(false), 2000);
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopiedTicket(false), COPIED_FLASH_MS);
+  };
+
+  const handleSendAnother = () => {
+    HapticsManager.getInstance().subtle();
+    setSubmittedTicket(null);
+    setSendError(null);
+    setSelectedGame("");
+    setIssueType("");
+    setSummary("");
+    setDescription("");
+    setRoomCode("");
+    setMatchId("");
+    setOccurredAt("");
   };
 
   return (
@@ -316,13 +368,10 @@ export default function ContactUsPage() {
                 {/* Telemetry Chips */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-1 text-xs">
                   <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold border border-slate-200/60 dark:border-slate-700/60">
-                    ⚡ Avg Response: &lt;15 mins
+                    Replies come to your email
                   </span>
                   <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold border border-slate-200/60 dark:border-slate-700/60">
-                    🛡️ Dedicated Human Team
-                  </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold border border-slate-200/60 dark:border-slate-700/60">
-                    🎮 16+ Games Covered
+                    A room code helps us find your match
                   </span>
                 </div>
               </div>
@@ -343,11 +392,12 @@ export default function ContactUsPage() {
 
               <div role="status" aria-live="polite" className="space-y-2">
                 <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Message Received! 🎒
+                  Message sent
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium leading-relaxed max-w-md mx-auto">
-                  Our engineering and support team has logged your report. We will inspect match telemetry and get back to you at{" "}
-                  <strong className="text-slate-900 dark:text-white font-bold">{email}</strong> within 24 hours.
+                  Your message has been logged for the BHALYAM team. We will reply to{" "}
+                  <strong className="text-slate-900 dark:text-white font-bold break-all">{submittedEmail}</strong>. Quote the
+                  reference below if you write to us again.
                 </p>
               </div>
 
@@ -355,7 +405,7 @@ export default function ContactUsPage() {
               <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-4 max-w-sm mx-auto shadow-sm">
                 <div className="text-left">
                   <span className="text-[10px] uppercase font-bold tracking-wider text-amber-700 dark:text-amber-300 block">
-                    Ticket Reference ID
+                    Reference
                   </span>
                   <p className="font-mono text-lg font-black text-slate-900 dark:text-white tracking-wider">
                     {submittedTicket}
@@ -385,14 +435,7 @@ export default function ContactUsPage() {
               <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    HapticsManager.getInstance().subtle();
-                    setSubmittedTicket(null);
-                    setSummary("");
-                    setDescription("");
-                    setRoomCode("");
-                    setMatchId("");
-                  }}
+                  onClick={handleSendAnother}
                   className="w-full sm:w-auto px-6 py-3 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer min-h-[44px] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-amber-500"
                 >
                   Send another message
@@ -407,7 +450,7 @@ export default function ContactUsPage() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-10">
+            <form onSubmit={handleSubmit} noValidate className="space-y-10">
               {/* ── STEP 1: What can we help you with? ── */}
               <div className="space-y-4 text-left">
                 <div className="flex items-center gap-3">
@@ -521,6 +564,7 @@ export default function ContactUsPage() {
                             }}
                             className="w-full appearance-none bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 pr-8 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] focus-visible:outline-2 focus-visible:outline-amber-500 shadow-2xs font-medium min-h-[44px]"
                           >
+                            <option value="">Not about a specific game</option>
                             {GAMES_OPTIONS.map((g) => (
                               <option key={g.value} value={g.value}>
                                 {g.label}
@@ -541,6 +585,8 @@ export default function ContactUsPage() {
                         <div className="relative">
                           <select
                             id="contact-issue-type"
+                            required
+                            aria-required="true"
                             value={issueType}
                             onChange={(e) => {
                               HapticsManager.getInstance().subtle();
@@ -548,6 +594,9 @@ export default function ContactUsPage() {
                             }}
                             className="w-full appearance-none bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 pr-8 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] focus-visible:outline-2 focus-visible:outline-amber-500 shadow-2xs font-medium min-h-[44px]"
                           >
+                            <option value="" disabled>
+                              Choose one
+                            </option>
                             {(ISSUE_TYPES_BY_CATEGORY[category] || []).map((t) => (
                               <option key={t} value={t}>
                                 {t}
@@ -571,6 +620,7 @@ export default function ContactUsPage() {
                         id="contact-summary"
                         type="text"
                         required
+                        maxLength={120}
                         placeholder="Score was incorrect at the end of the match"
                         value={summary}
                         onChange={(e) => setSummary(e.target.value)}
@@ -631,7 +681,9 @@ export default function ContactUsPage() {
                           <input
                             id="contact-room-code"
                             type="text"
-                            placeholder="ROOM-7X29"
+                            maxLength={12}
+                            autoComplete="off"
+                            placeholder="AB12CD"
                             value={roomCode}
                             onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                             className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 uppercase font-mono font-medium focus:outline-none focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] focus-visible:outline-2 focus-visible:outline-amber-500 min-h-[44px]"
@@ -648,6 +700,8 @@ export default function ContactUsPage() {
                           <input
                             id="contact-match-id"
                             type="text"
+                            maxLength={40}
+                            autoComplete="off"
                             placeholder="HC-8F42K"
                             value={matchId}
                             onChange={(e) => setMatchId(e.target.value.toUpperCase())}
@@ -662,77 +716,25 @@ export default function ContactUsPage() {
                           >
                             Date &amp; Time
                           </label>
-                          <div className="relative">
-                            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              id="contact-date-time"
-                              type="text"
-                              placeholder="Aug 22, 2026 • 10:30 PM"
-                              value={dateTime}
-                              onChange={(e) => setDateTime(e.target.value)}
-                              className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 font-medium focus:outline-none focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] focus-visible:outline-2 focus-visible:outline-amber-500 min-h-[44px]"
-                            />
-                          </div>
+                          <input
+                            id="contact-date-time"
+                            type="datetime-local"
+                            max={nowForDateTimeInput()}
+                            value={occurredAt}
+                            onChange={(e) => setOccurredAt(e.target.value)}
+                            className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:border-[#EA580C] focus:ring-1 focus:ring-[#EA580C] focus-visible:outline-2 focus-visible:outline-amber-500 min-h-[44px]"
+                          />
                         </div>
                       </div>
                     </div>
 
-                    {/* Row 5: Attachments (optional) */}
-                    <div className="space-y-2">
-                      <div className="space-y-0.5">
-                        <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                          Attachments <span className="text-slate-400 font-normal">(optional)</span>
-                        </label>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 font-normal">
-                          Screenshots or videos help us understand the issue better.
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3 pt-1">
-                        {/* Uploaded Thumbnails Mockup */}
-                        {attachedFiles.map((url, idx) => (
-                          <div
-                            key={idx}
-                            className="relative w-32 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 group shadow-xs shrink-0"
-                          >
-                            <div className="w-full h-full flex flex-col items-center justify-center p-1 relative bg-gradient-to-br from-slate-900 via-amber-950/40 to-slate-950">
-                              <div className="w-8 h-8 rounded-full border border-amber-400/40 bg-amber-500/20 flex items-center justify-center">
-                                <Gamepad2 className="w-4 h-4 text-amber-300" />
-                              </div>
-                              <span className="text-[8px] font-mono text-amber-200/80 mt-1">
-                                Screenshot {idx + 1}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveFile(idx)}
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-white hover:bg-rose-600 transition flex items-center justify-center cursor-pointer min-h-[20px] focus-visible:outline-2 focus-visible:outline-amber-500"
-                              title="Remove attachment"
-                              aria-label={`Remove attachment ${idx + 1}`}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
-
-                        {/* Upload File Button Box */}
-                        <label className="w-36 h-20 rounded-xl border-2 border-dashed border-amber-500/30 hover:border-amber-500 bg-amber-500/5 hover:bg-amber-500/10 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition p-2 text-center shrink-0">
-                          <UploadCloud className="w-5 h-5 text-amber-600 dark:text-amber-400" />
-                          <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                            Upload file
-                          </span>
-                          <span className="text-[9px] text-slate-400 leading-tight">
-                            PNG, JPG, WebP up to 5MB
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleFileUpload}
-                            aria-label="Upload file attachment"
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
+                    {/* Row 5: No attachments — there is no upload endpoint, so say so instead of faking one */}
+                    <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 font-medium">
+                      <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        Screenshots can't be attached here. Describe what you saw, and add the room code above if you
+                        have it. That is usually enough for us to find the match.
+                      </span>
                     </div>
 
                     {/* Row 6: Your email */}
@@ -747,6 +749,8 @@ export default function ContactUsPage() {
                         id="contact-email"
                         type="email"
                         required
+                        autoComplete="email"
+                        maxLength={200}
                         placeholder="you@example.com"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
@@ -759,9 +763,18 @@ export default function ContactUsPage() {
 
                     {/* Submit Button */}
                     <div className="pt-2 space-y-3">
+                      {sendError && (
+                        <p
+                          role="alert"
+                          className="text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/25 p-3 rounded-xl"
+                        >
+                          {sendError}
+                        </p>
+                      )}
                       <button
                         type="submit"
                         disabled={isSubmitting}
+                        aria-busy={isSubmitting}
                         className="inline-flex items-center justify-center gap-2 bg-[#EA580C] hover:bg-[#C2410C] active:scale-95 disabled:opacity-50 text-white font-bold px-8 py-3 rounded-full text-xs sm:text-sm shadow-md hover:shadow-lg transition min-h-[44px] cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-amber-500"
                       >
                         <span>{isSubmitting ? "Submitting..." : "Send Support Request"}</span>
