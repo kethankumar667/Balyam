@@ -299,8 +299,14 @@ export async function verifyAccessToken(
  *
  * The claim is what the client says; the token is the evidence. With
  * verification configured, evidence wins and a claim without any is downgraded
- * — that is the whole point. With it off, the claim stands, exactly as it did
- * before this file existed.
+ * — that is the whole point. With it off in development, the claim stands,
+ * exactly as it did before this file existed.
+ *
+ * With it off in PRODUCTION the claim is not believed either (see
+ * `devAssertionsAllowed`): that state is a deploy that forgot its Supabase
+ * variables, and trusting the client there would make everyone a member. Everyone
+ * is a guest instead, which keeps the table playable and withholds only what a
+ * guest never had.
  *
  * Note the direction of the downgrade: a caller that sends no token gets
  * `"guest"`, and a guest can still play everything except open a shareable
@@ -310,7 +316,7 @@ export async function resolveAccountKind(
   claimed: AccountKind | undefined,
   token: string | null | undefined,
 ): Promise<AccountKind> {
-  if (verificationMode() === "off") return claimed ?? "member";
+  if (verificationMode() === "off") return devAssertionsAllowed() ? (claimed ?? "member") : "guest";
 
   const account = await verifyAccessToken(token);
   if (account) return "member";

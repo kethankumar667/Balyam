@@ -79,6 +79,7 @@ afterEach(() => {
     else process.env[k] = saved[k];
   }
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   clearVerificationCache();
 });
 
@@ -121,6 +122,32 @@ describe("unconfigured servers keep trusting the claim", () => {
 
   it("never claims to have verified anything", async () => {
     await expect(verifyAccessToken(mintToken())).resolves.toBeNull();
+  });
+});
+
+describe("a production process that cannot verify anyone believes no claim", () => {
+  // Verification is off in production only by accident: a deploy that forgot the Supabase variables. Trusting the
+  // client there would turn that mistake into "everyone is a member", so it degrades the other way, to guests.
+  it("treats every caller as a guest, whatever it claims", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(verificationMode()).toBe("off");
+
+    await expect(resolveAccountKind("member", mintToken())).resolves.toBe("guest");
+    await expect(resolveAccountKind("member", undefined)).resolves.toBe("guest");
+    await expect(resolveAccountKind("guest", undefined)).resolves.toBe("guest");
+    await expect(resolveAccountKind(undefined, undefined)).resolves.toBe("guest");
+  });
+
+  it("is spelled the same however NODE_ENV is cased or padded", async () => {
+    vi.stubEnv("NODE_ENV", " Production ");
+    await expect(resolveAccountKind("member", undefined)).resolves.toBe("guest");
+  });
+
+  it("leaves a properly configured production process alone", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.SUPABASE_JWT_SECRET = SECRET;
+    process.env.SUPABASE_URL = PROJECT_URL;
+    await expect(resolveAccountKind("member", mintToken())).resolves.toBe("member");
   });
 });
 
