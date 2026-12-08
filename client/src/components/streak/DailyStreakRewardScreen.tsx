@@ -23,7 +23,7 @@ const MILESTONES: ReadonlyArray<{ day: number; name: string; chest: StreakMilest
 ];
 
 export function DailyStreakRewardScreen({ onClose, onOpenJourney }: DailyStreakRewardScreenProps) {
-  const { state, isClaiming, claimToday } = useStreakStore();
+  const { state, isClaiming, claimToday, timeUntilReset: timeLeft, updateTimeRemaining } = useStreakStore();
   const reduceMotion = useReducedMotion();
   const currentDay = state?.activeDayInCycle ?? 1;
   const isClaimable = Boolean(state?.isClaimableToday);
@@ -47,20 +47,14 @@ export function DailyStreakRewardScreen({ onClose, onOpenJourney }: DailyStreakR
     return { ...MILESTONES[0], daysAway: 30 - currentDay + MILESTONES[0].day };
   }, [currentDay]);
 
-  const [timeLeft, setTimeLeft] = useState("24:00:00");
+  // The store counts against the SERVER's clock and refreshes the card when the countdown reaches zero. This screen
+  // used to keep its own copy that counted against the phone's clock and sat at 00:00:00 forever.
   useEffect(() => {
-    const updateCountdown = () => {
-      const target = state?.nextResetAt ?? Date.now() + 86_400_000;
-      const remaining = Math.max(0, target - Date.now());
-      const hours = Math.floor(remaining / 3_600_000);
-      const minutes = Math.floor((remaining % 3_600_000) / 60_000);
-      const seconds = Math.floor((remaining % 60_000) / 1_000);
-      setTimeLeft([hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":"));
-    };
-    updateCountdown();
-    const timer = window.setInterval(updateCountdown, 1_000);
+    updateTimeRemaining();
+    const timer = window.setInterval(updateTimeRemaining, 1_000);
     return () => window.clearInterval(timer);
-  }, [state?.nextResetAt]);
+  }, [updateTimeRemaining]);
+  const streakDeadline = state?.claimDeadlineAt ?? null;
 
   const [claimError, setClaimError] = useState<string | null>(null);
   const handleClaim = async () => {
@@ -139,7 +133,7 @@ export function DailyStreakRewardScreen({ onClose, onOpenJourney }: DailyStreakR
             )}
           </div>
           <p className="mt-1 text-xs font-bold text-[var(--claim-muted)]">
-            {isClaimable ? (todayReward.specialRewardTitle ? `Claim today to receive ${todayReward.specialRewardTitle}!` : "Claim today to keep your expedition moving.") : "Come back tomorrow for more rewards!"}
+            {isClaimable ? (todayReward.specialRewardTitle ? `Claim now to receive ${todayReward.specialRewardTitle}!` : "Claim now to keep your expedition moving.") : "Your next reward opens 24 hours after you claim."}
           </p>
         </div>
 
@@ -215,11 +209,16 @@ export function DailyStreakRewardScreen({ onClose, onOpenJourney }: DailyStreakR
 
         {/* Compact Footer Line */}
         <div className="flex items-center justify-between pt-0.5 text-xs font-bold text-[var(--claim-muted)]">
-          <div className="flex items-center gap-1">
-            <Clock3 className="h-3.5 w-3.5 text-amber-500" />
-            <span className="text-[11px]">{isClaimable ? "Reset:" : "Next:"}</span>
-            <strong className="font-mono text-xs text-amber-500">{timeLeft}</strong>
-          </div>
+          {/* While a reward is waiting, only a RUNNING streak has a deadline worth counting to. */}
+          {!isClaimable || streakDeadline !== null ? (
+            <div className="flex items-center gap-1">
+              <Clock3 className="h-3.5 w-3.5 text-amber-500" />
+              <span className="text-[11px]">{isClaimable ? "Streak ends in:" : "Next reward in:"}</span>
+              <strong className="font-mono text-xs text-amber-500">{timeLeft}</strong>
+            </div>
+          ) : (
+            <span aria-hidden="true" />
+          )}
           <button
             type="button"
             onClick={onOpenJourney}

@@ -121,10 +121,29 @@ export interface DailyStreakState {
   cycleCount: number;
   lastClaimedDate: string | null; // YYYY-MM-DD UTC
   lastClaimedAt: number | null; // epoch ms
+  /**
+   * Whether a reward can be claimed right now. The name is older than the rule: a reward opens 24 hours after
+   * the previous claim (not at a fixed UTC midnight), so this is "claimable now", not "claimable on this UTC day".
+   */
   isClaimableToday: boolean;
   todayUtcDate: string; // YYYY-MM-DD UTC
   activeDayInCycle: number; // 1..30
-  nextResetAt: number; // epoch ms of next 00:00:00 UTC
+  /**
+   * The moment this state next changes, which is what a countdown counts to: while a reward is locked it is
+   * when it opens (24 hours after the last claim); while one is waiting it is when a running streak lapses
+   * (48 hours after the last claim); with nothing running it is a day from now and is not worth showing.
+   */
+  nextResetAt: number;
+  /**
+   * While a reward is waiting AND a streak is running, the moment that streak lapses if it is not claimed.
+   * `null` when nothing is at stake (locked, a first claim, or a streak that has already lapsed).
+   */
+  claimDeadlineAt?: number | null;
+  /**
+   * The server's clock when this state was built. A phone's clock can be minutes out, so a countdown is
+   * measured against this instead of the device's own time: offset = serverNow - the device's Date.now().
+   */
+  serverNow?: number;
   shieldsRemaining: number;
   history: string[]; // Recent claimed UTC dates
   schedule: StreakScheduledDay[];

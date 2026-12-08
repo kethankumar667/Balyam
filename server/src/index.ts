@@ -43,7 +43,9 @@ import { progressionSync } from "./persistence/ProgressionSync.js";
 import { profileRouter } from "./profile/ProfileController.js";
 import { profileService } from "./profile/ProfileService.js";
 import { scorecardRouter } from "./profile/ScorecardController.js";
-import { supportRouter } from "./support/SupportController.js";
+import { supportRouter, setFeedbackStore } from "./support/SupportController.js";
+import { initialiseFeedbackStore, feedbackStoreStatus } from "./support/feedbackStore.js";
+import { startFeedbackRetentionJob, feedbackRetentionDaysFromEnv } from "./support/FeedbackRetentionJob.js";
 import { rankingRouter } from "./ranking/RankingController.js";
 import { seasonRouter } from "./seasons/SeasonController.js";
 import { StreakService } from "./streak/StreakService.js";
@@ -232,6 +234,7 @@ app.get("/health", (_req, res) => {
       queue: roomManager.economySettlementQueueStatus(),
     },
     reviews: reviewsStoreStatus(),
+    feedback: feedbackStoreStatus(),
     durability: roomSnapshotStoreStatus(),
     memory: {
       heapUsedMb: Math.round((memoryUsage.heapUsed / 1024 / 1024) * 100) / 100,
@@ -313,6 +316,13 @@ try {
 app.use("/api/reviews", createReviewsRouter(reviewsService));
 app.use("/api/admin/reviews", createAdminReviewsRouter(reviewsService));
 app.use("/api/admin/feedback", createAdminFeedbackRouter());
+
+/**
+ * Where the feedback / contact inbox lives. Unlike reviews this never stops the server from starting: a missing
+ * migration makes saving a message answer 503 (and the form keep the text), not take every game offline.
+ */
+const feedbackBoot = await initialiseFeedbackStore();
+setFeedbackStore(feedbackBoot.store);
 
 /**
  * Cosmetics Economy Sink & Customization API.
@@ -476,6 +486,15 @@ const gangPostgrestConfig = economyStoreStatus().kind === "supabase" ? readPostg
 const gangRepository = new GangRepository(
   gangPostgrestConfig ? new PostgrestClient(gangPostgrestConfig) : null
 );
+// Messages hold an email address and free text, so a durable inbox also forgets: once a day, anything past the
+// retention window (a year unless FEEDBACK_RETENTION_DAYS says otherwise) is removed.
+const stopFeedbackRetention: (() => void) | null =
+  feedbackBoot.store.kind === "supabase"
+    ? startFeedbackRetentionJob(feedbackBoot.store, {
+        retentionDays: feedbackRetentionDaysFromEnv(process.env.FEEDBACK_RETENTION_DAYS),
+      })
+    : null;
+
 let stopGangRetention: (() => void) | null = null;
 if (gangRepository.isDurable()) {
   logger.info({ message: "Gang is running on durable Postgres storage.", module: "GANG" });
@@ -829,6 +848,7 @@ function shutdown(signal: string): void {
   logger.warn({ message: `Received ${signal}, starting graceful shutdown...`, module: "SERVER" });
   globalRateLimiter.destroy();
   stopGangRetention?.();
+  stopFeedbackRetention?.();
   io.close();
 
   // Stop accepting, and hang up connections that are merely idle. Without

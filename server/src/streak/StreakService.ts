@@ -19,6 +19,7 @@ import { firstStreakClaimAt } from "@shared/newMember.js";
 import {
   evaluateStreakClaim,
   buildStreakState,
+  classifyClaim,
   getUtcDateString,
   holdFirstClaim,
   type StoredStreakRecord,
@@ -202,18 +203,22 @@ export class StreakService {
   }
 
   /**
-   * Executes authoritative claim for the current UTC day.
+   * Executes the authoritative claim: a reward opens 24 hours after the previous one (see `StreakEngine`).
    *
-   * The idempotency key is always derived here from `playerId` + the
-   * server's own UTC date — never from client input. A caller-supplied key
-   * used to be honored as a fallback, which let a client defeat the "one
-   * claim per day" gate entirely: firing several concurrent requests, each
-   * with its own distinct key, raced past the day-based check (which reads
-   * stale, not-yet-persisted state) and each independently passed the
-   * wallet layer's per-key idempotency log, crediting coins multiple times
-   * for a single day. Keying deterministically on player+day lets that same
-   * wallet-layer log (see `adminAdjustWalletLocked`'s mutex + idempotency
-   * check) collapse every concurrent claim for the day into one credit.
+   * The idempotency key is always derived here from `playerId` + the PREVIOUS
+   * CLAIM — never from client input. A caller-supplied key used to be honored
+   * as a fallback, which let a client defeat the gate entirely: firing several
+   * concurrent requests, each with its own distinct key, raced past the check
+   * (which reads stale, not-yet-persisted state) and each independently passed
+   * the wallet layer's per-key idempotency log, crediting coins many times.
+   *
+   * The key used to be the server's UTC date. That collapsed same-day races but
+   * not two requests either side of UTC midnight, and with a rolling window a
+   * date means nothing anyway. Every concurrent request for one claim sees the
+   * same previous claim (or none, for the first), so they all derive the same
+   * key and the wallet layer's log (see `adminAdjustWalletLocked`'s mutex +
+   * idempotency check) collapses them into one credit. It is the same
+   * `after:<previous>` / `first` shape the free-coins faucet uses.
    */
   async claimStreak(
     playerId: string,
@@ -266,6 +271,7 @@ export class StreakService {
     }
 
     const evalResult = evaluateStreakClaim(existingRecord, serverTimestamp);
+    const previousClaim = classifyClaim(existingRecord, serverTimestamp);
 
     // If claim cannot proceed (e.g. already claimed today or clock issue)
     if (!evalResult.canClaim) {
@@ -331,8 +337,8 @@ export class StreakService {
         rewardType: "DAILY_STREAK",
         reasonCode: REASON.STREAK_DAY,
         amount: evalResult.coinsAwarded,
-        // The server's UTC date, never client input: one reward per player per day.
-        sourceId: currentUtcDate,
+        // Names the previous claim, never client input: one reward per claim, however many requests race.
+        sourceId: previousClaim.anchor === null ? "first" : `after:${previousClaim.anchor}`,
         description: `Daily login streak reward: Day ${evalResult.claimedDay}`,
       });
       if (!grant.ok) {

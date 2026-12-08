@@ -143,20 +143,22 @@ describe("daily streak coins go through the reward gateway", () => {
     expect(await rig.balance()).toBe(before + BigInt(claim.coinsAwarded));
   });
 
-  it("records the reward with its reason and source day", async () => {
+  it("records the reward with its reason and the claim it follows", async () => {
     await rig.streak.claimStreak(PLAYER, "member");
 
     const [record] = await rig.rewards.listRewardsForPlayer(PLAYER);
 
+    // A first claim follows nothing. Every later one names the claim before it, so the key means the same thing
+    // however many requests race, and a date plays no part.
     expect(record).toMatchObject({
       rewardType: "DAILY_STREAK",
       reasonCode: "STREAK_DAY",
-      sourceId: "2026-09-29",
+      sourceId: "first",
       status: "RELEASED",
     });
   });
 
-  it("does not pay a second time for the same day", async () => {
+  it("does not pay a second time for the same claim", async () => {
     const before = await rig.balance();
     await rig.streak.claimStreak(PLAYER, "member");
     const again = await rig.streak.claimStreak(PLAYER, "member");

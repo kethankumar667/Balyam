@@ -52,7 +52,8 @@ describe("StreakEngine — UTC Date & Calendar Math", () => {
 describe("StreakEngine — Progression & Evaluation", () => {
   const day1Ts = Date.UTC(2026, 8, 1, 10, 0, 0);
   const day2Ts = Date.UTC(2026, 8, 2, 12, 0, 0);
-  const day3Ts = Date.UTC(2026, 8, 3, 9, 0, 0);
+  // 25 hours after day 2's claim: a reward opens 24 hours after the last one, not at the next UTC midnight.
+  const day3Ts = Date.UTC(2026, 8, 3, 13, 0, 0);
   const day5Ts = Date.UTC(2026, 8, 5, 8, 0, 0);
 
   it("handles the first claim ever (Day 1)", () => {
@@ -380,6 +381,118 @@ describe("StreakEngine — Schedule State Builder", () => {
   });
 });
 
+describe("StreakEngine — a reward opens 24 hours after the last claim", () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  // 02:12 UTC: early in the UTC day, which is the claim that showed "Next reward in 21:48:07" under the old rule.
+  const claimedAt = Date.UTC(2026, 8, 1, 2, 12, 0);
+  const record = (overrides: Partial<StoredStreakRecord> = {}): StoredStreakRecord => ({
+    playerId: "p1",
+    currentStreak: 2,
+    longestStreak: 2,
+    cycleCount: 0,
+    lastClaimedDate: "2026-09-01",
+    lastClaimedAt: claimedAt,
+    shieldsRemaining: 0,
+    claimHistory: [],
+    ...overrides,
+  });
+
+  it("opens the next reward exactly 24 hours later, whatever time of day the claim was made", () => {
+    for (const hour of [0, 2, 12, 23]) {
+      const at = Date.UTC(2026, 8, 1, hour, 12, 0);
+      const rec = record({ lastClaimedAt: at });
+      expect(evaluateStreakClaim(rec, at + DAY - 1).canClaim, `${hour}:12 + 24h - 1ms`).toBe(false);
+      expect(evaluateStreakClaim(rec, at + DAY).canClaim, `${hour}:12 + 24h`).toBe(true);
+    }
+  });
+
+  it("starts a full 24:00:00 countdown at the moment of the claim, not a countdown to UTC midnight", () => {
+    for (const at of [Date.UTC(2026, 8, 1, 2, 12, 0), Date.UTC(2026, 8, 1, 23, 50, 0)]) {
+      const state = buildStreakState(record({ lastClaimedAt: at, lastClaimedDate: "2026-09-01" }), at);
+      expect(state.isClaimableToday).toBe(false);
+      expect(state.nextResetAt - at).toBe(DAY);
+    }
+  });
+
+  it("counts the time left down from that fixed moment as the clock moves", () => {
+    const state = buildStreakState(record(), claimedAt + 5 * HOUR);
+    expect(state.nextResetAt).toBe(claimedAt + DAY);
+    expect(state.isClaimableToday).toBe(false);
+  });
+
+  it("makes the reward claimable the instant the 24 hours are up", () => {
+    expect(buildStreakState(record(), claimedAt + DAY - 1).isClaimableToday).toBe(false);
+    const open = buildStreakState(record(), claimedAt + DAY);
+    expect(open.isClaimableToday).toBe(true);
+    expect(open.activeDayInCycle).toBe(3);
+  });
+
+  it("keeps the streak for a claim made any time up to 48 hours after the last one", () => {
+    for (const elapsed of [DAY, DAY + 7 * HOUR, 2 * DAY - 1]) {
+      const result = evaluateStreakClaim(record(), claimedAt + elapsed);
+      expect(result.code).toBe("SUCCESS");
+      expect(result.newStreak).toBe(3);
+      expect(result.shieldUsed).toBe(false);
+    }
+  });
+
+  it("ends the streak once 48 hours have passed, with no shield to save it", () => {
+    const result = evaluateStreakClaim(record(), claimedAt + 2 * DAY);
+    expect(result.code).toBe("STREAK_RESET");
+    expect(result.newStreak).toBe(1);
+  });
+
+  it("spends a shield, if there is one, when 48 hours have passed", () => {
+    const result = evaluateStreakClaim(record({ shieldsRemaining: 1 }), claimedAt + 2 * DAY);
+    expect(result.shieldUsed).toBe(true);
+    expect(result.newStreak).toBe(3);
+    expect(result.newShieldsRemaining).toBe(0);
+  });
+
+  it("does not let two claims either side of UTC midnight both count, which the calendar rule allowed", () => {
+    const lateClaim = Date.UTC(2026, 8, 1, 23, 59, 59, 900);
+    const rec = record({ lastClaimedAt: lateClaim });
+    const result = evaluateStreakClaim(rec, Date.UTC(2026, 8, 2, 0, 0, 0, 100));
+    expect(result.canClaim).toBe(false);
+    expect(result.code).toBe("ALREADY_CLAIMED");
+  });
+
+  it("names the moment a running streak lapses while a reward is waiting, and never otherwise", () => {
+    const waiting = buildStreakState(record(), claimedAt + DAY + HOUR);
+    expect(waiting.isClaimableToday).toBe(true);
+    expect(waiting.claimDeadlineAt).toBe(claimedAt + 2 * DAY);
+    expect(waiting.nextResetAt).toBe(claimedAt + 2 * DAY);
+
+    expect(buildStreakState(record(), claimedAt + HOUR).claimDeadlineAt).toBeNull(); // still locked
+    expect(buildStreakState(null, claimedAt).claimDeadlineAt).toBeNull(); // nothing to lose yet
+    expect(buildStreakState(record(), claimedAt + 3 * DAY).claimDeadlineAt).toBeNull(); // already lapsed
+  });
+
+  it("stamps the server's own time on the state, so a phone with a wrong clock can still count correctly", () => {
+    const at = claimedAt + 3 * HOUR;
+    expect(buildStreakState(record(), at).serverNow).toBe(at);
+  });
+
+  it("treats an older record with no claim time as claimed at the start of its UTC day", () => {
+    const legacy = record({ lastClaimedAt: null, lastClaimedDate: "2026-09-01" });
+    expect(evaluateStreakClaim(legacy, Date.UTC(2026, 8, 1, 23, 59, 59)).canClaim).toBe(false);
+    expect(evaluateStreakClaim(legacy, Date.UTC(2026, 8, 2, 0, 0, 0)).canClaim).toBe(true);
+  });
+
+  it("still keeps the streak at the last moment the old midnight rule would have, so no streak breaks on the day this ships", () => {
+    // The calendar rule let a claim made any time on Sep 2 continue a streak last claimed on Sep 1.
+    const lastMomentOfOldWindow = Date.UTC(2026, 8, 2, 23, 59, 59, 999);
+    for (const hour of [0, 1, 6, 12, 18, 23]) {
+      const rec = record({ lastClaimedAt: Date.UTC(2026, 8, 1, hour, 30, 0) });
+      const result = evaluateStreakClaim(rec, lastMomentOfOldWindow);
+      expect(result.canClaim, `claimed at ${hour}:30`).toBe(true);
+      expect(result.code, `claimed at ${hour}:30`).toBe("SUCCESS");
+      expect(result.shieldUsed, `claimed at ${hour}:30`).toBe(false);
+    }
+  });
+});
+
 /** A streak service wired to a real in-memory wallet through the reward gateway, with separate clocks for the streak day and for payment. */
 function gatewayService(streakClock: { now: number }) {
   const repo = new InMemoryEconomyRepository();
@@ -446,6 +559,56 @@ describe("StreakService — In-Memory Integration", () => {
     expect(claim2.claimedDay).toBe(2);
     expect(claim2.newStreak).toBe(2);
     expect(claim2.coinsAwarded).toBe(120);
+  });
+
+  it("shows a full 24 hours until the next reward after a real claim, even one made just before UTC midnight", async () => {
+    const clock = { now: Date.UTC(2026, 8, 1, 23, 50, 0) };
+    const { service } = gatewayService(clock);
+
+    const claim = await service.claimStreak("late_player", "member");
+    expect(claim.success).toBe(true);
+    expect(claim.updatedState.nextResetAt - clock.now).toBe(24 * 3_600_000);
+
+    // Ten minutes later it is a new UTC day, which used to reopen the reward. It must not.
+    clock.now = Date.UTC(2026, 8, 2, 0, 0, 0);
+    const tooSoon = await service.claimStreak("late_player", "member");
+    expect(tooSoon.success).toBe(false);
+    expect(tooSoon.code).toBe("ALREADY_CLAIMED");
+    expect(tooSoon.message).not.toMatch(/00:00 UTC/);
+  });
+
+  it("pays once when two claims race either side of UTC midnight", async () => {
+    // Each request reads the clock when it starts, before either has saved anything, so both see a player
+    // with no claim yet. The payment key must still collapse them, which a key made from the UTC date cannot.
+    const clock = { now: Date.UTC(2026, 8, 1, 23, 59, 59, 900) };
+    const { service, economyService, release } = gatewayService(clock);
+
+    const first = service.claimStreak("racer", "member");
+    clock.now = Date.UTC(2026, 8, 2, 0, 0, 0, 100);
+    const second = service.claimStreak("racer", "member");
+    await Promise.all([first, second]);
+    await release();
+
+    const credits = (await economyService.getLedger("racer", { limit: 20 })).filter(
+      (entry) => entry.entryType === "DAILY_REWARD_CREDIT",
+    );
+    expect(credits).toHaveLength(1);
+  });
+
+  it("pays each later claim separately, because each names a different previous claim", async () => {
+    const clock = { now: Date.UTC(2026, 8, 1, 10, 0, 0) };
+    const { service, economyService, release } = gatewayService(clock);
+
+    await service.claimStreak("steady", "member");
+    clock.now += 24 * 3_600_000;
+    const second = await service.claimStreak("steady", "member");
+    expect(second.success).toBe(true);
+    await release();
+
+    const credits = (await economyService.getLedger("steady", { limit: 20 })).filter(
+      (entry) => entry.entryType === "DAILY_REWARD_CREDIT",
+    );
+    expect(credits.map((entry) => entry.amount).sort()).toEqual(["100", "120"]);
   });
 
   it("refuses a coin-bearing claim when there is nothing to pay through, and does not advance the streak", async () => {

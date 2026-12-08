@@ -66,6 +66,8 @@ export interface StreakExpeditionModel {
   upcomingRewards: StreakScheduledDay[];
   totalCoins: number;
   timeUntilReset: string;
+  /** A reward is waiting AND a running streak will lapse at a known moment, so `timeUntilReset` counts to that. */
+  hasStreakDeadline: boolean;
   claim: () => void;
 }
 
@@ -153,6 +155,7 @@ export function useStreakExpedition(): StreakExpeditionModel {
     upcomingRewards,
     totalCoins,
     timeUntilReset,
+    hasStreakDeadline: Boolean(state?.claimDeadlineAt),
     claim,
   };
 }
@@ -500,12 +503,14 @@ export function ExpeditionCompactFooter({ model }: { model: StreakExpeditionMode
 }
 
 export function CountdownPill({ model, compact = false }: { model: StreakExpeditionModel; compact?: boolean }) {
+  // A waiting reward with no streak running has nothing to count down to, and a made-up 24 hours would mislead.
+  if (model.isClaimable && !model.hasStreakDeadline) return null;
   return (
     <div className={`streak-countdown flex items-center gap-2 rounded-xl ${compact ? "min-h-[38px] px-2.5 py-1" : "min-h-[48px] px-4 py-2"}`}>
       <Clock3 className={`${compact ? "h-4 w-4" : "h-6 w-6"} text-amber-600 dark:text-amber-300`} />
       <div>
         <p className="text-[9px] font-black uppercase tracking-wider text-[var(--streak-muted)] leading-none">
-          {model.isClaimable ? "Reset in" : model.isHeldForFirstDay ? "Opens in" : "Next reward"}
+          {model.isClaimable ? "Streak ends in" : model.isHeldForFirstDay ? "Opens in" : "Next reward"}
         </p>
         <p className={`font-mono ${compact ? "text-sm" : "text-base"} font-black tracking-wide text-[var(--streak-ink)] leading-tight`}>
           {model.timeUntilReset}

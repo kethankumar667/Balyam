@@ -27,8 +27,12 @@ export function firstFaucetClaimAt(registeredAt: number): number {
 
 /**
  * The earliest moment a new member may make their first daily-streak claim: 00:00 UTC on the day
- * AFTER the one they registered on. Streak days are UTC days, so this is the same boundary the
- * streak itself already resets on.
+ * AFTER the one they registered on.
+ *
+ * Every later streak reward opens 24 hours after the previous claim (since 2026-12-01; it used to be
+ * the next UTC midnight), but this one-off hold on the FIRST claim was left on the UTC boundary: it is
+ * the owner's rule that "Day 1 is a reason to come back tomorrow", and it varies from 0 to 24 hours.
+ * Moving it to "24 hours after registering" is a one-line change here if that is wanted.
  */
 export function firstStreakClaimAt(registeredAt: number): number {
   return Math.floor(registeredAt / MS_PER_DAY) * MS_PER_DAY + MS_PER_DAY;
